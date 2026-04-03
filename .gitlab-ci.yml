@@ -1,0 +1,30 @@
+variables:
+  PROD_BRANCH: "main"
+  STAGING_BRANCH: "staging"
+  DOCKER_CONFIG: "$CI_PROJECT_DIR/.docker"
+
+stages:
+  - lint
+  - build
+
+linting:
+  stage: lint
+  image: python:3.12-bookworm
+  script:
+    - pip install -r requirements.txt
+    - ruff check
+  rules:
+    - if: $CI_PIPELINE_SOURCE == 'merge_request_event'
+  tags:
+    - docker
+
+build:
+  stage: build
+  before_script:
+    - mkdir -p $DOCKER_CONFIG
+    - echo $CI_REGISTRY_PASSWORD | docker login $CI_REGISTRY -u $CI_REGISTRY_USER --password-stdin
+  script:
+    - docker build -t $CI_REGISTRY_IMAGE:staging ./
+    - docker push $CI_REGISTRY_IMAGE:staging
+  rules:
+    - if: $CI_COMMIT_BRANCH == $STAGING_BRANCH

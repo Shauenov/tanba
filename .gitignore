@@ -1,0 +1,20 @@
+.env
+.venv
+__pycache__
+**/__pycache__
+
+.gitlab-ci-local
+
+database/*
+.ruff_cache
+
+# Large folders and files
+.insightface/
+.cache/
+.vscode/
+**/*.onnx
+**/*.bin
+**/*.pth
+**/*.h5
+
+main.py

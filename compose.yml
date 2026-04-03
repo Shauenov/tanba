@@ -1,0 +1,93 @@
+# anchors
+x-db-env: &db-env
+  PGDATABASE: ${POSTGRES_DB}
+  POSTGRES_USER: ${POSTGRES_USER}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+  POSTGRES_PORT: ${POSTGRES_PORT}
+  POSTGRES_DB: ${POSTGRES_DB}
+
+x-minio-env: &minio-env
+  MINIO_ROOT_USER: ${AWS_ACCESS_KEY_ID}
+  MINIO_ROOT_PASSWORD: ${AWS_SECRET_ACCESS_KEY}
+
+x-aws-s3-env: &aws-s3-env
+  AWS_REGION: ${AWS_REGION:-}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+  AWS_S3_ENDPOINT_URL: ${AWS_S3_ENDPOINT_URL}
+  AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME:-uploads}
+
+services:
+  tanba-db:
+    image: pgvector/pgvector:0.8.0-pg17-trixie
+    networks: ["tanba-network"]
+    ports: ["5433:5432"]
+    environment:
+      <<: [*db-env]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - tanba_pgdata:/var/lib/postgresql/data
+
+  tanba-minio:
+    image: minio/minio:RELEASE.2025-04-08T15-41-24Z
+    command: server /data --console-address ":9090"
+    environment:
+      <<: [*minio-env]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks: ["tanba-network"]
+    ports:
+      - "9000:9000"   # S3 API
+      - "9090:9090"   # Console
+    volumes:
+      - tanba_s3_storage:/data
+
+  tanba-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    environment:
+      <<: [*aws-s3-env, *db-env]
+      POSTGRES_HOST: tanba-db
+      POSTGRES_PORT: "5432"
+      AWS_S3_ENDPOINT_URL: tanba-minio:9000
+      AWS_S3_PUBLIC_URL: http://localhost:9000
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+      LOKI_URL: ${LOKI_URL:-}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      REDIS_HOST: ${REDIS_HOST:-tanba-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-password}
+    depends_on:
+      tanba-db:
+        condition: service_healthy
+      tanba-minio:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    networks: ["tanba-network"]
+    volumes:
+      - .:/app
+
+  # (необязательно) Redis под твои env
+  tanba-redis:
+    image: redis:7-alpine
+    command: redis-server --requirepass password
+    networks: ["tanba-network"]
+    ports: ["6379:6379"]
+
+volumes:
+  tanba_pgdata:
+  tanba_s3_storage:
+
+networks:
+  tanba-network:
